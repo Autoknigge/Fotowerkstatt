@@ -26,6 +26,9 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         Ui.insets(findViewById(R.id.root))
 
+        findViewById<View>(R.id.tileEdit).setOnClickListener {
+            startActivity(Intent(this, EditActivity::class.java))
+        }
         findViewById<View>(R.id.tileCrop).setOnClickListener {
             startActivity(Intent(this, CropActivity::class.java))
         }
