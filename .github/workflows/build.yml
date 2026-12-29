@@ -15,9 +15,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
-      ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
-      ADMOB_BANNER_ID: ${{ secrets.ADMOB_BANNER_ID }}
-      ADMOB_OPEN_ID: ${{ secrets.ADMOB_OPEN_ID }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,9 +37,6 @@ jobs:
         if: env.HAS_KEYSTORE == 'true'
         run: >
           gradle assembleRelease bundleRelease --no-daemon
-          -PADMOB_APP_ID="$ADMOB_APP_ID"
-          -PADMOB_BANNER_ID="$ADMOB_BANNER_ID"
-          -PADMOB_OPEN_ID="$ADMOB_OPEN_ID"
           -PKEYSTORE_FILE="$RUNNER_TEMP/release.jks"
           -PKEYSTORE_PASSWORD="${{ secrets.KEYSTORE_PASSWORD }}"
           -PKEY_ALIAS="${{ secrets.KEY_ALIAS }}"
