@@ -1,0 +1,69 @@
+package de.autoknigge.fotowerkstatt
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
+
+/** Auswahl beim Aufräumen: Durchwischen oder Duplikate. */
+class CleanActivity : AppCompatActivity() {
+    private var target: Class<*>? = null
+
+    private val ask = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (MediaLib.hasAccess(this)) open() else denied()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_screen)
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+        }
+        root.addView(box, ViewGroup.LayoutParams(-1, -1))
+        fun add(v: android.view.View) =
+            box.addView(v, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        add(label("Aufräumen", 24f))
+        add(tileButton("Durchwischen\nnach oben = behalten · zur Seite = Papierkorb", R.drawable.bg_tile_rot)
+            .apply { setOnClickListener { go(SwipeActivity::class.java) } })
+        add(tileButton("Duplikate finden\nKopien und ähnliche Serienfotos", R.drawable.bg_tile_gruen)
+            .apply { setOnClickListener { go(DupActivity::class.java) } })
+        add(label("Gelöscht wird nichts sofort: Markierte Dateien kommen nach deiner Bestätigung in den Papierkorb des Handys.", 14f))
+        setContentView(root)
+        Ui.insets(root)
+    }
+
+    private fun go(c: Class<*>) {
+        if (Build.VERSION.SDK_INT < 30) {
+            AlertDialog.Builder(this).setMessage("Aufräumen braucht mindestens Android 11 (Papierkorb).")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        target = c
+        if (MediaLib.hasAccess(this)) open() else ask.launch(MediaLib.permissions())
+    }
+
+    private fun open() {
+        target?.let { startActivity(Intent(this, it)) }
+    }
+
+    private fun denied() {
+        AlertDialog.Builder(this)
+            .setMessage("Ohne Zugriff auf Fotos und Videos kann nicht aufgeräumt werden.")
+            .setPositiveButton("Einstellungen") { _, _ ->
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            }
+            .setNegativeButton("Abbrechen", null).show()
+    }
+}

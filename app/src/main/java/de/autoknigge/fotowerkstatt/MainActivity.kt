@@ -32,6 +32,9 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.tileCrop).setOnClickListener {
             startActivity(Intent(this, CropActivity::class.java))
         }
+        findViewById<View>(R.id.tileClean).setOnClickListener {
+            startActivity(Intent(this, CleanActivity::class.java))
+        }
         findViewById<View>(R.id.tileCollage).setOnClickListener {
             startActivity(Intent(this, CollageActivity::class.java))
         }
