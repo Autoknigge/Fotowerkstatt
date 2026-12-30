@@ -31,11 +31,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.min
 
 /** Foto bearbeiten: Anpassen, Filter, Text, Sticker, Zeichnen, Drehen, Rahmen, Größe. */
 class EditActivity : AppCompatActivity() {
 
-    private val toolNames = listOf("Anpassen", "Text", "Sticker", "Zeichnen", "Drehen", "Rahmen", "Größe")
+    private val toolNames = listOf("Anpassen", "Effekte", "Retusche", "Kolorieren", "Text", "Sticker", "Zeichnen", "Drehen", "Rahmen", "Größe")
     private val emojis = listOf(
         "😀", "😍", "😂", "😎", "🥳", "❤️", "🔥", "⭐", "👍", "🎉", "🌸", "🌈", "☀️", "🌙", "🎈", "🎂",
         "🐶", "🐱", "🦋", "🍕", "✅", "❌", "❗", "💯"
@@ -59,6 +60,18 @@ class EditActivity : AppCompatActivity() {
     private var srcUri: Uri? = null
     private var preview: Bitmap? = null
     private var baseBmp: Bitmap? = null
+    private var workSrc: Bitmap? = null
+    private var brushKind = BrushEngine.HEAL
+    private var brushSize = 0.06f
+    private var brushStrength = 0.8f
+    private var brushColor = 0xFFE0A98A.toInt()
+    private var cloneSrc: FloatArray? = null
+    private var settingSource = false
+    private var curBrush: Brush? = null
+    private val skinColors = listOf(
+        0xFFE0A98A.toInt(), 0xFFC98B6B.toInt(), 0xFFD94F4F.toInt(), 0xFFE8883A.toInt(), 0xFFE9CF4A.toInt(),
+        0xFF5FA85A.toInt(), 0xFF4D90D6.toInt(), 0xFF8EC5EA.toInt(), 0xFF8B5A3C.toInt(), 0xFF9A6BC4.toInt()
+    )
     private var tool = 0
     private var sizeIndex = 0
     private var qualityIndex = 1
@@ -80,7 +93,8 @@ class EditActivity : AppCompatActivity() {
         view.state = st
         view.onOverlay = { overlay() }
         view.onBase = { rebase() }
-        view.onSelect = { if (tool == 1 || tool == 2) showTool(tool) }
+        view.onSelect = { if (tool == 4 || tool == 5) showTool(tool) }
+        view.onBrush = { phase, nx, ny -> handleBrush(phase, nx, ny) }
         findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
         findViewById<View>(R.id.btnNew).setOnClickListener { pick() }
         findViewById<View>(R.id.btnSave).setOnClickListener { save() }
@@ -105,6 +119,7 @@ class EditActivity : AppCompatActivity() {
     override fun onDestroy() {
         adManager.destroy()
         worker.shutdown()
+        workSrc?.recycle()
         super.onDestroy()
     }
 
@@ -125,6 +140,11 @@ class EditActivity : AppCompatActivity() {
                     preview = bmp
                     st.rot = 0; st.flip = false; st.angle = 0f; st.bright = 0; st.contrast = 0; st.sat = 0; st.filter = 0
                     st.frame = 0f; st.radius = 0f
+                    st.brushes.clear(); st.vignette = 0; st.grain = 0; st.vintage = 0; st.glow = 0; st.tilt = 0
+                    st.tiltPos = 50; st.tiltWidth = 20; st.duo = 0
+                    workSrc?.recycle()
+                    workSrc = bmp.copy(Bitmap.Config.ARGB_8888, true)
+                    cloneSrc = null; curBrush = null
                     st.texts.clear(); st.stickers.clear(); st.strokes.clear(); st.pix.clear(); st.undo.clear()
                     view.selText = -1; view.selSticker = -1
                     view.resetView()
@@ -136,7 +156,7 @@ class EditActivity : AppCompatActivity() {
     }
 
     private fun rebase() {
-        val p = preview ?: return
+        val p = workSrc ?: preview ?: return
         try {
             baseBmp?.recycle()
             baseBmp = EditRender.base(p, st)
@@ -274,15 +294,21 @@ class EditActivity : AppCompatActivity() {
     private fun showTool(i: Int) {
         tool = i
         toolViews.forEachIndexed { idx, v -> styleChip(v, idx == i) }
-        view.tool = when (i) { 1 -> EditView.T_TEXT; 2 -> EditView.T_STICKER; 3 -> EditView.T_DRAW; else -> EditView.T_NONE }
+        view.tool = when (i) { 2, 3 -> EditView.T_BRUSH; 4 -> EditView.T_TEXT; 5 -> EditView.T_STICKER; 6 -> EditView.T_DRAW; else -> EditView.T_NONE }
+        view.brushFrac = brushSize
+        if (i == 3 && brushKind != BrushEngine.COLOR) brushKind = BrushEngine.COLOR
+        if (i == 2 && brushKind == BrushEngine.COLOR) brushKind = BrushEngine.HEAL
         panel.removeAllViews()
         when (i) {
             0 -> panelAdjust()
-            1 -> panelText()
-            2 -> panelSticker()
-            3 -> panelDraw()
-            4 -> panelRotate()
-            5 -> panelFrame()
+            1 -> panelEffects()
+            2 -> panelRetouch()
+            3 -> panelColorize()
+            4 -> panelText()
+            5 -> panelSticker()
+            6 -> panelDraw()
+            7 -> panelRotate()
+            8 -> panelFrame()
             else -> panelSize()
         }
         view.invalidate()
@@ -302,11 +328,11 @@ class EditActivity : AppCompatActivity() {
             "＋ Text" to {
                 st.texts.add(TextLayer("Text", 0.5f, 0.5f))
                 view.selText = st.texts.size - 1
-                overlay(); showTool(1)
+                overlay(); showTool(4)
             },
             "🗑 Löschen" to {
                 val t = selectedText()
-                if (t != null) { st.texts.remove(t); view.selText = st.texts.size - 1; overlay(); showTool(1) }
+                if (t != null) { st.texts.remove(t); view.selText = st.texts.size - 1; overlay(); showTool(4) }
             }
         )
         val t = selectedText()
@@ -346,13 +372,13 @@ class EditActivity : AppCompatActivity() {
             c.setOnClickListener {
                 st.stickers.add(Sticker(e))
                 view.selSticker = st.stickers.size - 1
-                overlay(); showTool(2)
+                overlay(); showTool(5)
             }
             row.addView(c)
         }
         actionRow("🗑 Löschen" to {
             val s = st.stickers.getOrNull(view.selSticker)
-            if (s != null) { st.stickers.remove(s); view.selSticker = st.stickers.size - 1; overlay(); showTool(2) }
+            if (s != null) { st.stickers.remove(s); view.selSticker = st.stickers.size - 1; overlay(); showTool(5) }
         })
         val s = st.stickers.getOrNull(view.selSticker)
         if (s != null) seek("Größe", 4, 80, (s.size * 100).toInt().coerceIn(4, 80)) { s.size = it / 100f; overlay() }
@@ -368,6 +394,7 @@ class EditActivity : AppCompatActivity() {
             when (last) {
                 is Stroke -> { st.strokes.remove(last); overlay() }
                 is Pix -> { st.pix.remove(last); rebase() }
+                is Brush -> undoBrush(last)
             }
         })
         hint("Ein Finger zeichnet, zwei Finger zoomen das Foto. „Verpixeln“: Rechteck aufziehen.")
@@ -377,7 +404,7 @@ class EditActivity : AppCompatActivity() {
         actionRow(
             "⟳ 90° drehen" to { st.rot = (st.rot + 1) % 4; rebase() },
             "⇋ Spiegeln" to { st.flip = !st.flip; rebase() },
-            "Zurücksetzen" to { st.rot = 0; st.flip = false; st.angle = 0f; rebase(); showTool(4) }
+            "Zurücksetzen" to { st.rot = 0; st.flip = false; st.angle = 0f; rebase(); showTool(7) }
         )
         seek("Gerade richten", -150, 150, (st.angle * 10).toInt(), { String.format(Locale.GERMANY, "%.1f°", it / 10f) }) {
             st.angle = it / 10f; rebase()
@@ -398,6 +425,124 @@ class EditActivity : AppCompatActivity() {
         label("Qualität")
         chipRow(qualityOptions.map { it.first }, qualityIndex) { qualityIndex = it }
         hint("Kleinere Größe und Qualität = kleinere Datei, z. B. für WhatsApp oder E-Mail.")
+    }
+
+
+    // ---------- Effekte, Retusche, Kolorieren ----------
+
+    private fun panelEffects() {
+        chipRow(Effects.duoNames.map { if (it == "Aus") "Duoton aus" else "Duoton $it" }, st.duo) { st.duo = it; rebase() }
+        seek("Vignette", 0, 100, st.vignette) { st.vignette = it; rebase() }
+        seek("Körnung", 0, 100, st.grain) { st.grain = it; rebase() }
+        seek("Vintage", 0, 100, st.vintage) { st.vintage = it; rebase() }
+        seek("Glanzlichter", 0, 100, st.glow) { st.glow = it; rebase() }
+        seek("Tilt-Shift (Hintergrund unscharf)", 0, 100, st.tilt) { st.tilt = it; rebase() }
+        seek("Schärfebereich Position", 0, 100, st.tiltPos) { st.tiltPos = it; rebase() }
+        seek("Schärfebereich Breite", 5, 60, st.tiltWidth) { st.tiltWidth = it; rebase() }
+    }
+
+    private val retouchNames = listOf("Radierer", "Klon", "Verwischen", "Weich", "Schärfen")
+
+    private fun panelRetouch() {
+        chipRow(retouchNames, brushKind.coerceIn(0, 4)) {
+            brushKind = it
+            if (it == BrushEngine.CLONE && cloneSrc == null) settingSource = true
+            showTool(2)
+        }
+        seek("Pinselgröße", 1, 20, (brushSize * 100).toInt().coerceIn(1, 20)) { brushSize = it / 100f; view.brushFrac = brushSize }
+        seek("Stärke", 10, 100, (brushStrength * 100).toInt().coerceIn(10, 100)) { brushStrength = it / 100f }
+        val acts = ArrayList<Pair<String, () -> Unit>>()
+        if (brushKind == BrushEngine.CLONE) {
+            acts.add("⌖ Quelle setzen" to {
+                settingSource = true
+                Toast.makeText(this, "Tippe auf die Stelle, von der kopiert werden soll.", Toast.LENGTH_SHORT).show()
+            })
+        }
+        acts.add("↶ Rückgängig" to { undoLastBrush() })
+        actionRow(*acts.toTypedArray())
+        hint(
+            when (brushKind) {
+                BrushEngine.HEAL -> "Über Flecken, Falten, Staub oder kleine Objekte malen. Die App füllt sie aus der Umgebung auf. Kleine Striche sind besser als große."
+                BrushEngine.CLONE -> "Erst „Quelle setzen“ und die Stelle antippen, dann dorthin malen, wo kopiert werden soll."
+                BrushEngine.SMUDGE -> "Mit dem Finger Farben verwischen, wie mit dem Wischfinger."
+                BrushEngine.BLUR -> "Bereiche weichzeichnen, z. B. Haut oder Hintergrund."
+                else -> "Bereiche nachschärfen, z. B. Augen oder Kanten."
+            }
+        )
+    }
+
+    private fun panelColorize() {
+        dotRow(skinColors, skinColors.indexOf(brushColor).coerceAtLeast(0)) { brushColor = skinColors[it] }
+        seek("Pinselgröße", 1, 20, (brushSize * 100).toInt().coerceIn(1, 20)) { brushSize = it / 100f; view.brushFrac = brushSize }
+        seek("Deckkraft", 10, 100, (brushStrength * 100).toInt().coerceIn(10, 100)) { brushStrength = it / 100f }
+        actionRow("↶ Rückgängig" to { undoLastBrush() })
+        hint("Für Schwarzweißfotos: Farbe wählen und die Fläche übermalen. Die Helligkeit des Fotos bleibt erhalten. Zum Malen im Detail das Foto mit zwei Fingern zoomen.")
+    }
+
+    private fun toSrcNorm(nx: Float, ny: Float): FloatArray? {
+        val b = baseBmp ?: return null
+        val w = workSrc ?: return null
+        val g = EditRender.geom(w.width, w.height, st)
+        val px = nx * b.width - g.frame
+        val py = ny * b.height - g.frame
+        if (px < 0f || py < 0f || px > g.pw || py > g.ph) return null
+        val pts = floatArrayOf(px, py)
+        g.inv.mapPoints(pts)
+        return floatArrayOf((pts[0] / w.width).coerceIn(0f, 1f), (pts[1] / w.height).coerceIn(0f, 1f))
+    }
+
+    private fun handleBrush(phase: Int, nx: Float, ny: Float) {
+        val w = workSrc ?: return
+        when (phase) {
+            0 -> {
+                val p = toSrcNorm(nx, ny) ?: return
+                if (tool == 2 && brushKind == BrushEngine.CLONE && (cloneSrc == null || settingSource)) {
+                    cloneSrc = p
+                    settingSource = false
+                    Toast.makeText(this, "Quelle gesetzt. Jetzt dorthin malen, wo kopiert werden soll.", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                val g = EditRender.geom(w.width, w.height, st)
+                val rSrc = brushSize * min(g.pw, g.ph) / g.scale
+                val kind = if (tool == 3) BrushEngine.COLOR else brushKind
+                val b = Brush(kind, brushColor, rSrc / min(w.width, w.height), brushStrength)
+                if (kind == BrushEngine.CLONE) {
+                    val cs = cloneSrc ?: return
+                    b.offX = cs[0] - p[0]; b.offY = cs[1] - p[1]; b.offSet = true
+                }
+                b.pts.add(p[0]); b.pts.add(p[1])
+                st.brushes.add(b); st.undo.add(b)
+                curBrush = b
+                BrushEngine.apply(w, b)
+                rebase()
+            }
+            1 -> {
+                val b = curBrush ?: return
+                val p = toSrcNorm(nx, ny) ?: return
+                b.pts.add(p[0]); b.pts.add(p[1])
+                BrushEngine.apply(w, b)
+                rebase()
+            }
+            else -> {
+                curBrush = null
+            }
+        }
+    }
+
+    private fun undoLastBrush() {
+        val last = st.brushes.lastOrNull() ?: return
+        undoBrush(last)
+    }
+
+    private fun undoBrush(b: Brush) {
+        st.brushes.remove(b)
+        st.undo.remove(b)
+        val p = preview ?: return
+        workSrc?.recycle()
+        val w = p.copy(Bitmap.Config.ARGB_8888, true)
+        BrushEngine.applyAll(w, st.brushes)
+        workSrc = w
+        rebase()
     }
 
     // ---------- Speichern ----------

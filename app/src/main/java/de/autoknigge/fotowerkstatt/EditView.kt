@@ -22,6 +22,7 @@ class EditView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         const val T_TEXT = 1
         const val T_STICKER = 2
         const val T_DRAW = 3
+        const val T_BRUSH = 4
     }
 
     var state: EditState = EditState()
@@ -34,6 +35,12 @@ class EditView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
     var onOverlay: () -> Unit = {}
     var onBase: () -> Unit = {}
     var onSelect: () -> Unit = {}
+    /** phase 0 = Start, 1 = Bewegung, 2 = Ende; Koordinaten relativ zum angezeigten Bild. */
+    var onBrush: (Int, Float, Float) -> Unit = { _, _, _ -> }
+    var brushFrac = 0.06f
+    private var brushing = false
+    private var touchBx = 0f
+    private var touchBy = 0f
 
     private var bmp: Bitmap? = null
     private var zoomV = 1f
@@ -140,6 +147,9 @@ class EditView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
             sel.set(EditRender.stickerRect(state.stickers[selSticker], b.width, b.height)); have = true
         }
         if (have) canvas.drawRect(ox + sel.left * s, oy + sel.top * s, ox + sel.right * s, oy + sel.bottom * s, dash)
+        if (brushing && tool == T_BRUSH) {
+            canvas.drawCircle(ox + touchBx * s, oy + touchBy * s, brushFrac * min(b.width, b.height) * s, dash)
+        }
         tempRect?.let {
             canvas.drawRect(ox + it.left * s, oy + it.top * s, ox + it.right * s, oy + it.bottom * s, dash)
         }
@@ -186,6 +196,12 @@ class EditView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                         targetSticker = hitSticker(p[0], p[1], tol)
                         if (targetSticker >= 0) { selSticker = targetSticker; onSelect(); invalidate() }
                     }
+                    T_BRUSH -> {
+                        brushing = true
+                        touchBx = p[0]; touchBy = p[1]
+                        onBrush(0, (p[0] / b.width).coerceIn(0f, 1f), (p[1] / b.height).coerceIn(0f, 1f))
+                        invalidate()
+                    }
                     T_DRAW -> {
                         val nx = (p[0] / b.width).coerceIn(0f, 1f)
                         val ny = (p[1] / b.height).coerceIn(0f, 1f)
@@ -203,6 +219,10 @@ class EditView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 multi = true
+                if (brushing) {
+                    brushing = false
+                    onBrush(2, 0f, 0f)
+                }
                 // laufendes Zeichnen abbrechen, damit Zoomen nicht malt
                 curStroke?.let { state.strokes.remove(it); curStroke = null; onOverlay() }
                 tempRect = null
@@ -241,6 +261,10 @@ class EditView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                         t.cx = (t.cx + dx / s / b.width).coerceIn(0f, 1f)
                         t.cy = (t.cy + dy / s / b.height).coerceIn(0f, 1f)
                         onOverlay()
+                    } else if (tool == T_BRUSH && brushing && p != null) {
+                        touchBx = p[0]; touchBy = p[1]
+                        onBrush(1, (p[0] / b.width).coerceIn(0f, 1f), (p[1] / b.height).coerceIn(0f, 1f))
+                        invalidate()
                     } else if (tool == T_DRAW && p != null) {
                         val nx = (p[0] / b.width).coerceIn(0f, 1f)
                         val ny = (p[1] / b.height).coerceIn(0f, 1f)
@@ -259,7 +283,7 @@ class EditView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                             tr.bottom = p[1].coerceIn(0f, b.height.toFloat())
                             invalidate()
                         }
-                    } else if (zoomV > 1.01f && tool != T_DRAW) {
+                    } else if (zoomV > 1.01f && tool != T_DRAW && tool != T_BRUSH) {
                         panX += dx; panY += dy
                         clampPan(); invalidate()
                     }
@@ -267,6 +291,7 @@ class EditView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                 }
             }
             MotionEvent.ACTION_UP -> {
+                if (brushing) { brushing = false; onBrush(2, 0f, 0f); invalidate() }
                 val cs = curStroke
                 if (cs != null) {
                     if (cs.pts.size >= 4 || cs.kind == 0) state.undo.add(cs) else state.strokes.remove(cs)
@@ -286,6 +311,7 @@ class EditView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                 performClick()
             }
             MotionEvent.ACTION_CANCEL -> {
+                if (brushing) { brushing = false; onBrush(2, 0f, 0f) }
                 curStroke?.let { state.strokes.remove(it) }
                 curStroke = null; tempRect = null; multi = false
                 targetText = -1; targetSticker = -1

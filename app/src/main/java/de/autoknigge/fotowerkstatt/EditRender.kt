@@ -41,10 +41,43 @@ class EditState {
     val stickers = ArrayList<Sticker>()
     val strokes = ArrayList<Stroke>()
     val pix = ArrayList<Pix>()
+    val brushes = ArrayList<Brush>()
+    var vignette = 0
+    var grain = 0
+    var vintage = 0
+    var glow = 0
+    var tilt = 0
+    var tiltPos = 50
+    var tiltWidth = 20
+    var duo = 0
     val undo = ArrayList<Any>()
 }
 
+/** Zuordnung Originalfoto -> gedrehtes/gerade gerichtetes Foto. */
+class Geom(val f: Matrix, val inv: Matrix, val pw: Int, val ph: Int, val frame: Int, val scale: Float)
+
 object EditRender {
+
+    fun geom(sw: Int, sh: Int, st: EditState): Geom {
+        val m = Matrix()
+        if (st.flip) m.postScale(-1f, 1f)
+        if (st.rot % 4 != 0) m.postRotate(90f * (st.rot % 4))
+        val r = RectF(0f, 0f, sw.toFloat(), sh.toFloat())
+        m.mapRect(r)
+        val f = Matrix(m)
+        f.postTranslate(-r.left, -r.top)
+        val pw = Math.round(r.width())
+        val ph = Math.round(r.height())
+        if (st.angle != 0f) {
+            val a = Math.toRadians(abs(st.angle).toDouble())
+            val k = (cos(a) + sin(a) * max(pw.toFloat() / ph, ph.toFloat() / pw)).toFloat()
+            f.postScale(k, k, pw / 2f, ph / 2f)
+            f.postRotate(st.angle, pw / 2f, ph / 2f)
+        }
+        val inv = Matrix()
+        f.invert(inv)
+        return Geom(f, inv, pw, ph, (st.frame * min(pw, ph)).toInt(), f.mapRadius(1f))
+    }
 
     val filterNames = listOf("Original", "Schwarzweiß", "Sepia", "Warm", "Kalt", "Verblasst")
 
@@ -93,6 +126,7 @@ object EditRender {
             c.drawBitmap(rotated, 0f, 0f, p)
         }
         if (rotated !== src) rotated.recycle()
+        Effects.apply(photo, st)
 
         val b = (st.frame * min(w, h)).toInt()
         val cw = w + 2 * b
@@ -187,7 +221,13 @@ object EditRender {
 
     /** Endergebnis in voller Qualität. maxSide = 0: Originalgröße. */
     fun finalImage(ctx: Context, src: Bitmap, st: EditState, maxSide: Int): Bitmap {
-        val base = base(src, st)
+        var work = src
+        if (st.brushes.isNotEmpty()) {
+            work = src.copy(Bitmap.Config.ARGB_8888, true)
+            BrushEngine.applyAll(work, st.brushes)
+        }
+        val base = base(work, st)
+        if (work !== src) work.recycle()
         val full = withOverlays(ctx, base, st)
         base.recycle()
         val longest = max(full.width, full.height)
