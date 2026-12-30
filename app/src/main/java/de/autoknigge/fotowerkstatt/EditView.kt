@@ -186,7 +186,7 @@ class EditView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                 downX = ev.x; downY = ev.y; lastX = ev.x; lastY = ev.y
                 targetText = -1; targetSticker = -1
                 val p = toBmp(ev.x, ev.y) ?: return true
-                val tol = 14f * resources.displayMetrics.density / p[2]
+                val tol = 26f * resources.displayMetrics.density / p[2]
                 when (tool) {
                     T_TEXT -> {
                         targetText = hitText(p[0], p[1], tol)
@@ -219,6 +219,23 @@ class EditView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 multi = true
+                if (ev.pointerCount >= 2 && targetText < 0 && targetSticker < 0 && (tool == T_TEXT || tool == T_STICKER)) {
+                    // Zwei Finger: trifft einer der beiden oder die Mitte den Text/Sticker, wird dessen Größe geändert
+                    val d = resources.displayMetrics.density
+                    val xs = floatArrayOf(ev.getX(0), ev.getX(1), (ev.getX(0) + ev.getX(1)) / 2f)
+                    val ys = floatArrayOf(ev.getY(0), ev.getY(1), (ev.getY(0) + ev.getY(1)) / 2f)
+                    for (k in 0..2) {
+                        val q = toBmp(xs[k], ys[k]) ?: continue
+                        val tol = 26f * d / q[2]
+                        if (tool == T_TEXT) {
+                            val hit = hitText(q[0], q[1], tol)
+                            if (hit >= 0) { targetText = hit; selText = hit; onSelect(); break }
+                        } else {
+                            val hit = hitSticker(q[0], q[1], tol)
+                            if (hit >= 0) { targetSticker = hit; selSticker = hit; onSelect(); break }
+                        }
+                    }
+                }
                 if (brushing) {
                     brushing = false
                     onBrush(2, 0f, 0f)
