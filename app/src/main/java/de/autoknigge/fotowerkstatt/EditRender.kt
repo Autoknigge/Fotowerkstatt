@@ -79,28 +79,79 @@ object EditRender {
         return Geom(f, inv, pw, ph, (st.frame * min(pw, ph)).toInt(), f.mapRadius(1f))
     }
 
-    val filterNames = listOf("Original", "Schwarzweiß", "Sepia", "Warm", "Kalt", "Verblasst")
+    val filterNames = listOf(
+        "Original", "Schwarzweiß", "Grau hell", "Grau dunkel", "Sepia", "Gold", "Silber", "Warm", "Kalt",
+        "Blau", "Gelb", "Grün", "Rosa", "Violett", "Verblasst", "Kräftig", "Negativ",
+        "Blau-Gelb", "Comic", "Skizze", "Relief", "3D Rot-Cyan"
+    )
+    /** Ab diesem Index arbeiten Filter pixelweise (siehe Effects). */
+    const val PIXEL_FILTER_FROM = 17
+
+    private fun m(v: FloatArray) = ColorMatrix(v)
+
+    private fun grayTint(rm: Float, gm: Float, bm: Float, ra: Float, ga: Float, ba: Float) = m(
+        floatArrayOf(
+            .299f * rm, .587f * rm, .114f * rm, 0f, ra,
+            .299f * gm, .587f * gm, .114f * gm, 0f, ga,
+            .299f * bm, .587f * bm, .114f * bm, 0f, ba,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+
+    private fun scaleM(r: Float, g: Float, b: Float, ra: Float, ga: Float, ba: Float) = m(
+        floatArrayOf(r, 0f, 0f, 0f, ra, 0f, g, 0f, 0f, ga, 0f, 0f, b, 0f, ba, 0f, 0f, 0f, 1f, 0f)
+    )
+
+    private fun contrastM(c: Float, add: Float): ColorMatrix {
+        val t = 128f * (1f - c) + add
+        return m(floatArrayOf(c, 0f, 0f, 0f, t, 0f, c, 0f, 0f, t, 0f, 0f, c, 0f, t, 0f, 0f, 0f, 1f, 0f))
+    }
 
     private fun colorFilter(st: EditState): ColorMatrixColorFilter? {
-        if (st.bright == 0 && st.contrast == 0 && st.sat == 0 && st.filter == 0) return null
+        val f = if (st.filter in 1 until PIXEL_FILTER_FROM) st.filter else 0
+        if (st.bright == 0 && st.contrast == 0 && st.sat == 0 && f == 0) return null
         val cm = ColorMatrix()
         cm.setSaturation((1f + st.sat / 100f).coerceIn(0f, 2f))
         val c = (1f + st.contrast / 100f).coerceIn(0f, 2f)
         val t = 128f * (1f - c) + st.bright * 2.55f
         cm.postConcat(ColorMatrix(floatArrayOf(c, 0f, 0f, 0f, t, 0f, c, 0f, 0f, t, 0f, 0f, c, 0f, t, 0f, 0f, 0f, 1f, 0f)))
-        when (st.filter) {
+        when (f) {
             1 -> cm.postConcat(ColorMatrix().apply { setSaturation(0f) })
-            2 -> cm.postConcat(
-                ColorMatrix(floatArrayOf(.393f, .769f, .189f, 0f, 0f, .349f, .686f, .168f, 0f, 0f, .272f, .534f, .131f, 0f, 0f, 0f, 0f, 0f, 1f, 0f))
+            2 -> { cm.postConcat(ColorMatrix().apply { setSaturation(0f) }); cm.postConcat(contrastM(0.8f, 28f)) }
+            3 -> { cm.postConcat(ColorMatrix().apply { setSaturation(0f) }); cm.postConcat(contrastM(1.3f, -18f)) }
+            4 -> cm.postConcat(
+                m(floatArrayOf(.393f, .769f, .189f, 0f, 0f, .349f, .686f, .168f, 0f, 0f, .272f, .534f, .131f, 0f, 0f, 0f, 0f, 0f, 1f, 0f))
             )
-            3 -> cm.postConcat(ColorMatrix(floatArrayOf(1.1f, 0f, 0f, 0f, 8f, 0f, 1.02f, 0f, 0f, 0f, 0f, 0f, .88f, 0f, -8f, 0f, 0f, 0f, 1f, 0f)))
-            4 -> cm.postConcat(ColorMatrix(floatArrayOf(.9f, 0f, 0f, 0f, -6f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1.12f, 0f, 10f, 0f, 0f, 0f, 1f, 0f)))
-            5 -> {
+            5 -> cm.postConcat(grayTint(1.22f, 0.98f, 0.45f, 12f, 4f, -6f))
+            6 -> { cm.postConcat(grayTint(0.97f, 1f, 1.06f, 0f, 2f, 6f)); cm.postConcat(contrastM(1.12f, 4f)) }
+            7 -> cm.postConcat(scaleM(1.1f, 1.02f, .88f, 8f, 0f, -8f))
+            8 -> cm.postConcat(scaleM(.9f, 1f, 1.12f, -6f, 0f, 10f))
+            9 -> cm.postConcat(scaleM(.78f, .92f, 1.25f, -8f, 0f, 14f))
+            10 -> cm.postConcat(scaleM(1.12f, 1.06f, .6f, 10f, 6f, -14f))
+            11 -> cm.postConcat(scaleM(.82f, 1.12f, .8f, -6f, 6f, -6f))
+            12 -> cm.postConcat(scaleM(1.16f, .86f, 1.06f, 10f, -4f, 6f))
+            13 -> cm.postConcat(scaleM(1.05f, .8f, 1.22f, 4f, -6f, 12f))
+            14 -> {
                 cm.postConcat(ColorMatrix().apply { setSaturation(0.75f) })
-                cm.postConcat(ColorMatrix(floatArrayOf(.85f, 0f, 0f, 0f, 30f, 0f, .85f, 0f, 0f, 30f, 0f, 0f, .85f, 0f, 30f, 0f, 0f, 0f, 1f, 0f)))
+                cm.postConcat(m(floatArrayOf(.85f, 0f, 0f, 0f, 30f, 0f, .85f, 0f, 0f, 30f, 0f, 0f, .85f, 0f, 30f, 0f, 0f, 0f, 1f, 0f)))
             }
+            15 -> { cm.postConcat(ColorMatrix().apply { setSaturation(1.55f) }); cm.postConcat(contrastM(1.15f, 0f)) }
+            16 -> cm.postConcat(m(floatArrayOf(-1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f)))
         }
         return ColorMatrixColorFilter(cm)
+    }
+
+    /** Kleine Vorschau eines Filters (Mitte des Fotos, quadratisch). */
+    fun filterThumb(src: Bitmap, filter: Int, size: Int = 104): Bitmap {
+        val side = min(src.width, src.height)
+        val crop = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+        val small = Bitmap.createScaledBitmap(crop, size, size, true)
+        if (crop !== src && crop !== small) crop.recycle()
+        val tmp = EditState()
+        tmp.filter = filter
+        val out = base(small, tmp)
+        if (small !== out) small.recycle()
+        return out
     }
 
     /** Foto drehen/spiegeln, gerade richten, Farben, Rahmen, Ecken, Verpixeln. */

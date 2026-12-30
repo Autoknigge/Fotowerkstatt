@@ -13,7 +13,7 @@ object Effects {
     private val duoDark = intArrayOf(0, 0x2B1B05, 0x0A1A3A, 0x3A0F2C, 0x0B2A1C, 0x2A0808)
     private val duoLight = intArrayOf(0, 0xFFE9A8, 0xBFE0FF, 0xFFD3EA, 0xD3F5C6, 0xFFD0B8)
 
-    fun any(st: EditState) = st.vignette > 0 || st.grain > 0 || st.vintage > 0 || st.glow > 0 || st.tilt > 0 || st.duo > 0
+    fun any(st: EditState) = st.filter >= EditRender.PIXEL_FILTER_FROM || st.vignette > 0 || st.grain > 0 || st.vintage > 0 || st.glow > 0 || st.tilt > 0 || st.duo > 0
 
     fun apply(bmp: Bitmap, st: EditState) {
         if (!any(st)) return
@@ -22,6 +22,7 @@ object Effects {
         var px = IntArray(w * h)
         bmp.getPixels(px, 0, w, 0, 0, w, h)
 
+        if (st.filter >= EditRender.PIXEL_FILTER_FROM) px = pixelFilter(px, w, h, st.filter)
         if (st.tilt > 0) px = tilt(px, w, h, st)
         if (st.glow > 0) glow(px, w, h, st.glow / 100f)
 
@@ -72,6 +73,81 @@ object Effects {
             }
         }
         bmp.setPixels(px, 0, w, 0, 0, w, h)
+    }
+
+    private fun lum(p: Int): Float = 0.299f * ((p shr 16) and 255) + 0.587f * ((p shr 8) and 255) + 0.114f * (p and 255)
+
+    private fun gray(v: Float): Int { val c = c8(v); return (0xFF shl 24) or (c shl 16) or (c shl 8) or c }
+
+    private fun pixelFilter(px: IntArray, w: Int, h: Int, f: Int): IntArray {
+        val out = IntArray(px.size)
+        when (f) {
+            17 -> { // Blau-Gelb
+                for (i in px.indices) {
+                    val l = lum(px[i]) / 255f
+                    val r = 16 + (255 - 16) * l
+                    val g = 38 + (222 - 38) * l
+                    val b = 110 + (110 - 110) * l + 30f * (1f - kotlin.math.abs(2f * l - 1f))
+                    val p = px[i]
+                    out[i] = (0xFF shl 24) or
+                        (c8(r * 0.88f + ((p shr 16) and 255) * 0.12f) shl 16) or
+                        (c8(g * 0.88f + ((p shr 8) and 255) * 0.12f) shl 8) or
+                        c8(b * 0.88f + (p and 255) * 0.12f)
+                }
+            }
+            18 -> { // Comic: Farbstufen + Kanten
+                val gr = FloatArray(px.size) { lum(px[it]) }
+                for (y in 0 until h) for (x in 0 until w) {
+                    val i = y * w + x
+                    val p = px[i]
+                    var r = ((p shr 16) and 255) / 255f
+                    var g = ((p shr 8) and 255) / 255f
+                    var b = (p and 255) / 255f
+                    r = Math.round(r * 4f) / 4f; g = Math.round(g * 4f) / 4f; b = Math.round(b * 4f) / 4f
+                    var edge = 0f
+                    if (x > 0 && y > 0 && x < w - 1 && y < h - 1) {
+                        val gx = gr[i + 1] - gr[i - 1] + 0.5f * (gr[i + w + 1] - gr[i + w - 1] + gr[i - w + 1] - gr[i - w - 1])
+                        val gy = gr[i + w] - gr[i - w] + 0.5f * (gr[i + w + 1] - gr[i - w + 1] + gr[i + w - 1] - gr[i - w - 1])
+                        edge = sqrt(gx * gx + gy * gy)
+                    }
+                    val k = if (edge > 70f) 0.1f else 1f
+                    out[i] = (0xFF shl 24) or (c8(r * 255f * k * 1.08f) shl 16) or (c8(g * 255f * k * 1.08f) shl 8) or c8(b * 255f * k * 1.08f)
+                }
+            }
+            19 -> { // Skizze
+                val inv = IntArray(px.size) { val c = 255 - c8(lum(px[it])); (0xFF shl 24) or (c shl 16) or (c shl 8) or c }
+                val bl = boxBlur(boxBlur(inv, w, h, max(2, w / 150)), w, h, max(2, w / 150))
+                for (i in px.indices) {
+                    val g = lum(px[i])
+                    val b = (bl[i] and 255).toFloat()
+                    out[i] = gray(min(255f, g * 255f / max(1f, 255f - b)))
+                }
+            }
+            20 -> { // Relief
+                for (y in 0 until h) for (x in 0 until w) {
+                    val i = y * w + x
+                    val a = px[(max(y - 1, 0)) * w + max(x - 1, 0)]
+                    val c = px[(min(y + 1, h - 1)) * w + min(x + 1, w - 1)]
+                    val p = px[i]
+                    val r = 128f + (((a shr 16) and 255) - ((c shr 16) and 255)) * 1.3f
+                    val g = 128f + (((a shr 8) and 255) - ((c shr 8) and 255)) * 1.3f
+                    val b = 128f + ((a and 255) - (c and 255)) * 1.3f
+                    out[i] = (0xFF shl 24) or
+                        (c8(r * 0.7f + ((p shr 16) and 255) * 0.3f) shl 16) or
+                        (c8(g * 0.7f + ((p shr 8) and 255) * 0.3f) shl 8) or
+                        c8(b * 0.7f + (p and 255) * 0.3f)
+                }
+            }
+            else -> { // 3D Rot-Cyan
+                val sh = max(2, w / 70)
+                for (y in 0 until h) for (x in 0 until w) {
+                    val l = px[y * w + max(x - sh, 0)]
+                    val r = px[y * w + min(x + sh, w - 1)]
+                    out[y * w + x] = (0xFF shl 24) or (l and 0x00FF0000) or (r and 0x0000FFFF)
+                }
+            }
+        }
+        return out
     }
 
     private fun c8(v: Float): Int = if (v < 0f) 0 else if (v > 255f) 255 else v.toInt()

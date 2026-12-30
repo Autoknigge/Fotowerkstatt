@@ -61,6 +61,8 @@ class EditActivity : AppCompatActivity() {
     private var preview: Bitmap? = null
     private var baseBmp: Bitmap? = null
     private var workSrc: Bitmap? = null
+    private var thumbs: Array<Bitmap?>? = null
+    private var thumbGen = 0
     private var brushKind = BrushEngine.HEAL
     private var brushSize = 0.06f
     private var brushStrength = 0.8f
@@ -150,6 +152,8 @@ class EditActivity : AppCompatActivity() {
                     view.resetView()
                     showTool(tool)
                     rebase()
+                    thumbs = null
+                    buildThumbs()
                 }
             }
         }
@@ -314,8 +318,67 @@ class EditActivity : AppCompatActivity() {
         view.invalidate()
     }
 
+    private fun filterRow() {
+        val t = thumbs
+        if (t == null) {
+            chipRow(EditRender.filterNames, st.filter) { st.filter = it; rebase() }
+            return
+        }
+        val row = scrollRow()
+        val tiles = ArrayList<LinearLayout>()
+        EditRender.filterNames.forEachIndexed { i, n ->
+            val tile = LinearLayout(this)
+            tile.orientation = LinearLayout.VERTICAL
+            tile.gravity = Gravity.CENTER_HORIZONTAL
+            tile.setPadding(dp(4), dp(4), dp(4), dp(4))
+            tile.layoutParams = LinearLayout.LayoutParams(dp(78), LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+            tile.setBackgroundResource(if (i == st.filter) R.drawable.bg_chip_sel else R.drawable.bg_chip)
+            val iv = android.widget.ImageView(this)
+            iv.layoutParams = LinearLayout.LayoutParams(dp(64), dp(64))
+            iv.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            t[i]?.let { iv.setImageBitmap(it) }
+            val tv = TextView(this)
+            tv.text = n
+            tv.textSize = 11f
+            tv.gravity = Gravity.CENTER
+            tv.maxLines = 1
+            tv.setTextColor(if (i == st.filter) 0xFF2E2108.toInt() else 0xFFF3EFE0.toInt())
+            tile.addView(iv); tile.addView(tv)
+            tile.setOnClickListener {
+                st.filter = i
+                rebase()
+                tiles.forEachIndexed { idx, ti ->
+                    ti.setBackgroundResource(if (idx == i) R.drawable.bg_chip_sel else R.drawable.bg_chip)
+                    (ti.getChildAt(1) as TextView).setTextColor(if (idx == i) 0xFF2E2108.toInt() else 0xFFF3EFE0.toInt())
+                }
+            }
+            row.addView(tile)
+            tiles.add(tile)
+        }
+    }
+
+    private fun buildThumbs() {
+        val p = preview ?: return
+        val gen = ++thumbGen
+        worker.execute {
+            val arr = arrayOfNulls<Bitmap>(EditRender.filterNames.size)
+            try {
+                for (i in arr.indices) {
+                    if (gen != thumbGen) return@execute
+                    arr[i] = EditRender.filterThumb(p, i)
+                }
+            } catch (e: Throwable) { return@execute }
+            runOnUiThread {
+                if (gen == thumbGen) {
+                    thumbs = arr
+                    if (tool == 0) showTool(0)
+                }
+            }
+        }
+    }
+
     private fun panelAdjust() {
-        chipRow(EditRender.filterNames, st.filter) { st.filter = it; rebase() }
+        filterRow()
         seek("Helligkeit", -100, 100, st.bright) { st.bright = it; rebase() }
         seek("Kontrast", -100, 100, st.contrast) { st.contrast = it; rebase() }
         seek("Sättigung", -100, 100, st.sat) { st.sat = it; rebase() }
