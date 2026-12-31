@@ -9,7 +9,7 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 
-class Media(val uri: Uri, val video: Boolean, val date: Long, val size: Long, val width: Int, val height: Int) {
+class Media(val uri: Uri, val video: Boolean, val date: Long, val size: Long, val width: Int, val height: Int, val folder: String = "") {
     val key: String get() = uri.toString()
 }
 
@@ -27,6 +27,13 @@ object MediaLib {
     fun hasAccess(ctx: Context): Boolean =
         permissions().any { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED }
 
+    /** Android 14+: Der Nutzer hat nur einzelne Fotos freigegeben. */
+    fun partial(ctx: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 34) return false
+        fun has(p: String) = ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED
+        return !has(Manifest.permission.READ_MEDIA_IMAGES) && !has(Manifest.permission.READ_MEDIA_VIDEO)
+    }
+
     /** Neueste zuerst; Dateien im Papierkorb liefert Android hier nicht mit. */
     fun load(ctx: Context, videos: Boolean): List<Media> {
         val out = ArrayList<Media>()
@@ -39,7 +46,8 @@ object MediaLib {
     private fun query(ctx: Context, base: Uri, video: Boolean, out: MutableList<Media>) {
         val cols = arrayOf(
             MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.DATE_TAKEN,
-            MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT
+            MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT,
+            MediaStore.MediaColumns.BUCKET_DISPLAY_NAME
         )
         ctx.contentResolver.query(base, cols, null, null, null)?.use { c ->
             while (c.moveToNext()) {
@@ -48,7 +56,7 @@ object MediaLib {
                     Media(
                         ContentUris.withAppendedId(base, c.getLong(0)), video,
                         if (taken > 0) taken else c.getLong(1) * 1000,
-                        c.getLong(3), c.getInt(4), c.getInt(5)
+                        c.getLong(3), c.getInt(4), c.getInt(5), c.getString(6) ?: "Ohne Ordner"
                     )
                 )
             }

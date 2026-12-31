@@ -1,6 +1,7 @@
 package de.autoknigge.fotowerkstatt
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.SurfaceTexture
@@ -11,6 +12,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.LruCache
 import android.util.Size
 import android.view.Gravity
@@ -47,6 +49,12 @@ class SwipeActivity : AppCompatActivity() {
     private val loading = HashSet<String>()
 
     private var items = ArrayList<Media>()
+    private var everything: List<Media> = emptyList()
+    private var folder: String? = null // null = alle
+    private var loaded = false
+    private var wasPartial = false
+    private lateinit var folderButton: TextView
+    private lateinit var partialHint: TextView
     private var pos = 0
     private val history = ArrayList<Step>()
     private val marked = LinkedHashMap<String, Media>()
@@ -91,11 +99,43 @@ class SwipeActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = leave()
         })
+        folder = prefs.getString("ordner", null)
+        reload()
+    }
+
+    private fun reload() {
+        loaded = false
+        wasPartial = MediaLib.partial(this)
+        partialHint.visibility = if (wasPartial) View.VISIBLE else View.GONE
         info.text = "Lade …"
         worker.execute {
             val all = MediaLib.load(this, true)
-            main.post { start(all) }
+            main.post {
+                if (!isDestroyed) {
+                    everything = all
+                    loaded = true
+                    if (folder != null && all.none { it.folder == folder }) folder = null
+                    start()
+                }
+            }
         }
+    }
+
+    private fun inFolder(): List<Media> = everything.filter { folder == null || it.folder == folder }
+
+    private fun chooseFolder() {
+        if (!loaded || animating) return
+        val folders = everything.groupingBy { it.folder }.eachCount().entries.sortedByDescending { it.value }
+        val names = listOf<String?>(null) + folders.map { it.key }
+        val labels = (listOf("Alle Ordner (${everything.size})") + folders.map { "${it.key} (${it.value})" }).toTypedArray()
+        AlertDialog.Builder(this).setTitle("Ordner wählen")
+            .setSingleChoiceItems(labels, names.indexOf(folder)) { d, i ->
+                d.dismiss()
+                folder = names[i]
+                prefs.edit().putString("ordner", folder).apply()
+                start()
+            }
+            .setNegativeButton("Abbrechen", null).show()
     }
 
     private fun build() {
@@ -119,6 +159,20 @@ class SwipeActivity : AppCompatActivity() {
         top.addView(count, LinearLayout.LayoutParams(0, -2, 1f))
         top.addView(soundButton)
         root.addView(top, LinearLayout.LayoutParams(-1, dp(52)))
+        folderButton = label("", 16f).apply {
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            setOnClickListener { chooseFolder() }
+        }
+        root.addView(folderButton)
+        partialHint = label("Nur ausgewählte Fotos freigegeben. Hier tippen → Berechtigungen → Fotos und Videos → Immer alle zulassen", 14f).apply {
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setBackgroundColor(0xFF962D23.toInt())
+            visibility = View.GONE
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            }
+        }
+        root.addView(partialHint, LinearLayout.LayoutParams(-1, -2))
 
         stage = FrameLayout(this)
         next = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setBackgroundColor(Color.BLACK) }
@@ -154,19 +208,21 @@ class SwipeActivity : AppCompatActivity() {
         soundButton.contentDescription = if (soundOn) "Geräusch ausschalten" else "Geräusch einschalten"
     }
 
-    private fun start(all: List<Media>) {
+    private fun start() {
         if (isDestroyed) return
-        items = ArrayList(all.filter { it.key !in kept })
+        folderButton.text = "📁 ${folder ?: "Alle Ordner"}  ▾"
+        val here = inFolder()
+        items = ArrayList(here.filter { it.key !in kept && it.key !in marked })
         pos = 0
         history.clear()
-        if (items.isEmpty() && all.isNotEmpty()) {
-            AlertDialog.Builder(this).setMessage("Alles schon durchgesehen. Noch einmal von vorn?")
+        if (items.isEmpty() && here.any { it.key in kept }) {
+            AlertDialog.Builder(this).setMessage("Hier ist schon alles durchgesehen. Noch einmal von vorn?")
                 .setPositiveButton("Von vorn") { _, _ ->
-                    kept.clear()
+                    here.forEach { kept.remove(it.key) }
                     saveKept()
-                    start(all)
+                    start()
                 }
-                .setNegativeButton("Zurück") { _, _ -> finish() }.show()
+                .setNegativeButton("Nein", null).show()
         }
         show()
     }
@@ -336,6 +392,7 @@ class SwipeActivity : AppCompatActivity() {
         history.removeAll { it.media.key in gone }
         val before = items.take(pos).count { it.key in gone }
         items.removeAll { it.key in gone }
+        everything = everything.filter { it.key !in gone }
         pos = if (here == null) items.size else pos - before
         if (closeAfterTrash && marked.isEmpty()) {
             finish()
@@ -438,6 +495,7 @@ class SwipeActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (loaded && MediaLib.partial(this) != wasPartial) reload()
         current()?.let { if (it.video && player == null) startVideo(it) }
     }
 
