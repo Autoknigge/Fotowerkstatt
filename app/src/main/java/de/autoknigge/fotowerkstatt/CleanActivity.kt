@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -32,7 +33,8 @@ class CleanActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
-        root.addView(box, LinearLayout.LayoutParams(-1, 0, 1f))
+        // Scrollbar, falls die Anzeige auf kleinen Handys nicht ganz passt
+        root.addView(ScrollView(this).apply { addView(box) }, LinearLayout.LayoutParams(-1, 0, 1f))
         // Platz für das Banner fest reserviert, damit nichts springt
         val adBox = FrameLayout(this).apply { minimumHeight = dp(60) }
         root.addView(adBox, LinearLayout.LayoutParams(-1, -2))
@@ -40,14 +42,18 @@ class CleanActivity : AppCompatActivity() {
         fun add(v: android.view.View) =
             box.addView(v, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         add(label("Aufräumen", 24f))
-        add(tileButton("Durchwischen\nnach oben = behalten · zur Seite = Papierkorb", R.drawable.bg_tile_rot)
+        add(tileButton("Durchwischen\nhoch = behalten · runter = zurück · zur Seite = Papierkorb", R.drawable.bg_tile_rot)
             .apply { setOnClickListener { go(SwipeActivity::class.java) } })
         add(tileButton("Duplikate finden\nKopien und ähnliche Serienfotos", R.drawable.bg_tile_gruen)
             .apply { setOnClickListener { go(DupActivity::class.java) } })
         add(label("Gelöscht wird nichts sofort: Markierte Dateien kommen nach deiner Bestätigung in den Papierkorb des Handys.", 14f))
+        // Native Anzeige in der freien Fläche, mit Abstand zu den Kacheln
+        val nativeBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(nativeBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(32) })
         setContentView(root)
         Ui.insets(root)
         adManager.start()
+        adManager.loadNative(nativeBox, 0xFFF4DE9C.toInt(), 0xFFF4DE9C.toInt(), 0xFF1C3226.toInt())
     }
 
     override fun onPause() {

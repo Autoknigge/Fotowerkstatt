@@ -59,6 +59,8 @@ class SwipeActivity : AppCompatActivity() {
     private val history = ArrayList<Step>()
     private val marked = LinkedHashMap<String, Media>()
     private val kept = HashSet<String>()
+    private var earlier: Set<String> = emptySet() // vor diesem Durchlauf schon behalten
+    private val swipeHint = "↑ behalten  ·  ↓ zurück  ·  ← Papierkorb →"
 
     private lateinit var stage: FrameLayout
     private lateinit var card: FrameLayout
@@ -212,10 +214,12 @@ class SwipeActivity : AppCompatActivity() {
         if (isDestroyed) return
         folderButton.text = "📁 ${folder ?: "Alle Ordner"}  ▾"
         val here = inFolder()
-        items = ArrayList(here.filter { it.key !in kept && it.key !in marked })
-        pos = 0
+        // Auch Behaltenes bleibt in der Liste, damit man dorthin zurückwischen kann
+        items = ArrayList(here.filter { it.key !in marked })
+        earlier = HashSet(kept)
+        pos = nextIndex(-1)
         history.clear()
-        if (items.isEmpty() && here.any { it.key in kept }) {
+        if (items.isNotEmpty() && pos == items.size) {
             AlertDialog.Builder(this).setMessage("Hier ist schon alles durchgesehen. Noch einmal von vorn?")
                 .setPositiveButton("Von vorn") { _, _ ->
                     here.forEach { kept.remove(it.key) }
@@ -228,6 +232,36 @@ class SwipeActivity : AppCompatActivity() {
     }
 
     private fun current(): Media? = items.getOrNull(pos)
+
+    /** Nächstes Bild: ohne Papierkorb und ohne früher schon Behaltenes. */
+    private fun nextIndex(from: Int): Int {
+        var i = from + 1
+        while (i < items.size && (items[i].key in marked || items[i].key in earlier)) i++
+        return i
+    }
+
+    /** Voriges Bild, das nicht im Papierkorb liegt; -1 wenn es keines gibt. */
+    private fun previousIndex(): Int {
+        var i = pos - 1
+        while (i >= 0 && items[i].key in marked) i--
+        return i
+    }
+
+    private fun showNext(index: Int) {
+        val n = items.getOrNull(index)
+        next.tag = n?.key
+        next.setImageBitmap(n?.let { cache.get(it.key) })
+        n?.let { load(it) }
+    }
+
+    private fun goBack() {
+        val to = previousIndex()
+        if (to < 0) return
+        pos = to
+        show()
+        card.translationY = -stage.height.toFloat()
+        card.animate().translationY(0f).setDuration(130).start()
+    }
 
     private fun show() {
         stopVideo()
@@ -242,15 +276,13 @@ class SwipeActivity : AppCompatActivity() {
             image.setImageDrawable(null)
             next.setImageDrawable(null)
             hint.text = ""
-            info.text = if (items.isEmpty()) "Keine Fotos oder Videos." else "Fertig. Tippe auf „Korb“, um abzuschließen."
+            info.text = if (items.isEmpty()) "Keine Fotos oder Videos." else "Fertig. Tippe auf „Korb“, um abzuschließen. ↓ = zurück"
             return
         }
-        hint.text = "↑ behalten   ·   ← Papierkorb →"
+        hint.text = swipeHint
         image.tag = m.key
         image.setImageBitmap(cache.get(m.key))
-        val n = items.getOrNull(pos + 1)
-        next.tag = n?.key
-        next.setImageBitmap(n?.let { cache.get(it.key) })
+        showNext(nextIndex(pos))
         for (i in 0..3) items.getOrNull(pos + i)?.let { load(it) }
         if (m.video) startVideo(m)
     }
@@ -290,7 +322,7 @@ class SwipeActivity : AppCompatActivity() {
     private var tracker: VelocityTracker? = null
 
     private val touch = View.OnTouchListener { v, e ->
-        if (animating || current() == null) return@OnTouchListener true
+        if (animating || items.isEmpty()) return@OnTouchListener true
         val dx = e.rawX - downX
         val dy = e.rawY - downY
         when (e.actionMasked) {
@@ -309,12 +341,22 @@ class SwipeActivity : AppCompatActivity() {
                     card.rotation = dx / v.width * 10f
                     next.translationY = 0f
                     hint.text = "Papierkorb"
-                } else {
+                } else if (dy < 0) {
                     card.translationX = 0f
                     card.rotation = 0f
-                    card.translationY = min(0f, dy)
-                    next.translationY = if (dy < 0) v.height + dy else 0f
+                    showNext(nextIndex(pos))
+                    card.translationY = dy
+                    next.translationY = v.height + dy
                     hint.text = "behalten"
+                } else {
+                    // Nach unten: dahinter erscheint das vorige Bild
+                    card.translationX = 0f
+                    card.rotation = 0f
+                    val to = previousIndex()
+                    showNext(to)
+                    next.translationY = 0f
+                    card.translationY = if (to < 0) 0f else dy
+                    hint.text = if (to < 0) swipeHint else "zurück"
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -324,14 +366,17 @@ class SwipeActivity : AppCompatActivity() {
                 val vy = tracker?.yVelocity ?: 0f
                 val fling = 900 * resources.displayMetrics.density
                 val up = e.actionMasked == MotionEvent.ACTION_UP
-                if (up && abs(dx) > abs(dy) && (abs(dx) > v.width * 0.28f || (abs(vx) > fling && abs(dx) > dp(40)))) {
+                if (up && current() != null && abs(dx) > abs(dy) && (abs(dx) > v.width * 0.28f || (abs(vx) > fling && abs(dx) > dp(40)))) {
                     decide(true, if (dx > 0) 1 else -1)
-                } else if (up && abs(dy) >= abs(dx) && dy < 0 && (-dy > v.height * 0.16f || (-vy > fling && -dy > dp(40)))) {
+                } else if (up && abs(dy) >= abs(dx) && dy > 0 && previousIndex() >= 0 &&
+                    (dy > v.height * 0.16f || (vy > fling && dy > dp(40)))) {
+                    goBack()
+                } else if (up && current() != null && abs(dy) >= abs(dx) && dy < 0 && (-dy > v.height * 0.16f || (-vy > fling && -dy > dp(40)))) {
                     decide(false, 0)
                 } else {
                     card.animate().translationX(0f).translationY(0f).rotation(0f).setDuration(120).start()
                     next.translationY = 0f
-                    hint.text = "↑ behalten   ·   ← Papierkorb →"
+                    hint.text = if (current() == null) "" else swipeHint
                 }
             }
         }
@@ -342,6 +387,7 @@ class SwipeActivity : AppCompatActivity() {
         val m = current() ?: return
         animating = true
         stopVideo()
+        showNext(nextIndex(pos))
         if (soundOn) sounds?.play(if (toTrash) soundTrash else soundKeep, 1f, 1f, 1, 0, 1f)
         val anim = card.animate().setDuration(130)
         if (toTrash) {
@@ -355,11 +401,14 @@ class SwipeActivity : AppCompatActivity() {
         anim.withEndAction {
             animating = false
             history.add(Step(m, toTrash))
-            if (toTrash) marked[m.key] = m else {
+            if (toTrash) {
+                marked[m.key] = m
+                if (kept.remove(m.key)) saveKept()
+            } else {
                 kept.add(m.key)
                 saveKept()
             }
-            pos++
+            pos = nextIndex(pos)
             show()
         }.start()
     }
@@ -371,7 +420,7 @@ class SwipeActivity : AppCompatActivity() {
             kept.remove(step.media.key)
             saveKept()
         }
-        pos--
+        pos = items.indexOfFirst { it.key == step.media.key }.coerceAtLeast(0)
         show()
     }
 
