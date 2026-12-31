@@ -9,7 +9,7 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 
-class Media(val uri: Uri, val video: Boolean, val date: Long, val size: Long, val width: Int, val height: Int, val folder: String = "") {
+class Media(val uri: Uri, val video: Boolean, val date: Long, val size: Long, val width: Int, val height: Int, val folder: String = "", val duration: Long = 0) {
     val key: String get() = uri.toString()
 }
 
@@ -48,7 +48,7 @@ object MediaLib {
             MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.DATE_TAKEN,
             MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT,
             MediaStore.MediaColumns.BUCKET_DISPLAY_NAME
-        )
+        ) + if (video) arrayOf(MediaStore.Video.VideoColumns.DURATION) else emptyArray()
         ctx.contentResolver.query(base, cols, null, null, null)?.use { c ->
             while (c.moveToNext()) {
                 val taken = c.getLong(2)
@@ -56,7 +56,8 @@ object MediaLib {
                     Media(
                         ContentUris.withAppendedId(base, c.getLong(0)), video,
                         if (taken > 0) taken else c.getLong(1) * 1000,
-                        c.getLong(3), c.getInt(4), c.getInt(5), c.getString(6) ?: "Ohne Ordner"
+                        c.getLong(3), c.getInt(4), c.getInt(5), c.getString(6) ?: "Ohne Ordner",
+                        if (video) c.getLong(7) else 0L
                     )
                 )
             }

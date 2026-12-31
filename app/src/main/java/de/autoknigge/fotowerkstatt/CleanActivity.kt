@@ -7,8 +7,10 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.ScrollView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
@@ -17,6 +19,8 @@ import androidx.core.view.WindowCompat
 class CleanActivity : AppCompatActivity() {
     private var target: Class<*>? = null
     private lateinit var adManager: AdManager
+    private lateinit var dupTile: TextView
+    private val observer: () -> Unit = { showDupState() }
 
     private val ask = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (MediaLib.hasAccess(this)) open() else denied()
@@ -44,8 +48,9 @@ class CleanActivity : AppCompatActivity() {
         add(label("Aufräumen", 24f))
         add(tileButton("Durchwischen\nhoch = behalten · runter = zurück · zur Seite = Papierkorb", R.drawable.bg_tile_rot)
             .apply { setOnClickListener { go(SwipeActivity::class.java) } })
-        add(tileButton("Duplikate finden\nKopien und ähnliche Serienfotos", R.drawable.bg_tile_gruen)
-            .apply { setOnClickListener { go(DupActivity::class.java) } })
+        dupTile = tileButton(dupText, R.drawable.bg_tile_gruen)
+            .apply { setOnClickListener { go(DupActivity::class.java) } }
+        add(dupTile)
         add(label("Gelöscht wird nichts sofort: Markierte Dateien kommen nach deiner Bestätigung in den Papierkorb des Handys.", 14f))
         // Native Anzeige in der freien Fläche, mit Abstand zu den Kacheln
         val nativeBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -58,18 +63,34 @@ class CleanActivity : AppCompatActivity() {
 
     override fun onPause() {
         adManager.pause()
+        if (Build.VERSION.SDK_INT >= 30) DupScanner.observers.remove(observer)
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
         adManager.resume()
+        if (Build.VERSION.SDK_INT >= 30) {
+            DupScanner.observers.add(observer)
+            showDupState()
+        }
     }
 
     override fun onDestroy() {
         adManager.destroy()
         super.onDestroy()
     }
+
+    @RequiresApi(30)
+    private fun showDupState() {
+        dupTile.text = when {
+            DupScanner.running && !DupScanner.done -> "Duplikate finden\n${DupScanner.progress}"
+            DupScanner.done -> "Duplikate finden\nfertig · ${DupScanner.groups.size} Gruppen"
+            else -> dupText
+        }
+    }
+
+    private val dupText get() = "Duplikate finden\nFotos und Videos"
 
     private fun go(c: Class<*>) {
         if (Build.VERSION.SDK_INT < 30) {
