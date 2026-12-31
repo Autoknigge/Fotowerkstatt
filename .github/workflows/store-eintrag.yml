@@ -57,6 +57,8 @@ jobs:
                   step("hochladen " + os.path.basename(f), u)
 
           replace_images("icon", ["store/icon-512.png"], "image/png")
+          if os.path.exists("store/feature-graphic.png"):
+              replace_images("featureGraphic", ["store/feature-graphic.png"], "image/png")
           shots = sorted(glob.glob("store/screenshots/*.png"))
           if shots:
               replace_images("phoneScreenshots", shots, "image/png")
