@@ -73,6 +73,7 @@ class SwipeActivity : AppCompatActivity() {
     private lateinit var trashButton: TextView
     private lateinit var soundButton: TextView
     private lateinit var trash: Trash
+    private lateinit var adManager: AdManager
 
     private var player: MediaPlayer? = null
     private var clip = 0
@@ -201,8 +202,13 @@ class SwipeActivity : AppCompatActivity() {
         bottom.addView(undo, LinearLayout.LayoutParams(0, -2, 1f))
         bottom.addView(trashButton, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
         root.addView(bottom)
+        // Banner unter den Tasten, mit Abstand gegen versehentliches Antippen
+        val bannerBox = FrameLayout(this).apply { minimumHeight = dp(60) }
+        root.addView(bannerBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        adManager = AdManager(this, bannerBox, null)
         setContentView(root)
         Ui.insets(root)
+        adManager.start()
     }
 
     private fun showSound() {
@@ -539,16 +545,19 @@ class SwipeActivity : AppCompatActivity() {
 
     override fun onPause() {
         stopVideo()
+        adManager.pause()
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
+        adManager.resume()
         if (loaded && MediaLib.partial(this) != wasPartial) reload()
         current()?.let { if (it.video && player == null) startVideo(it) }
     }
 
     override fun onDestroy() {
+        adManager.destroy()
         sounds?.release()
         worker.shutdownNow()
         super.onDestroy()

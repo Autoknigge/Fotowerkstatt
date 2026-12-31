@@ -85,15 +85,20 @@ class DupActivity : AppCompatActivity() {
         box.addView(button, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         stopButton = tileButton("", R.drawable.bg_tile_gruen).apply { visibility = View.GONE }
         box.addView(stopButton, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-        root.addView(box, LinearLayout.LayoutParams(-1, -1))
+        root.addView(box, LinearLayout.LayoutParams(-1, 0, 1f))
+        // Banner ganz unten, Platz fest reserviert
+        val bannerBox = FrameLayout(this).apply { minimumHeight = dp(60) }
+        root.addView(bannerBox, LinearLayout.LayoutParams(-1, -2))
         setContentView(root)
         Ui.insets(root)
-        adManager = AdManager(this, FrameLayout(this), null) // hier nur die native Anzeige
+        adManager = AdManager(this, bannerBox, null)
+        adManager.start()
         if (!DupScanner.done) adManager.loadNative(nativeBox, 0xFFF4DE9C.toInt(), 0xFFF4DE9C.toInt(), 0xFF1C3226.toInt())
     }
 
     override fun onResume() {
         super.onResume()
+        adManager.resume()
         DupScanner.observers.add(observer)
         DupScanner.start(this)
         refresh()
@@ -101,6 +106,7 @@ class DupActivity : AppCompatActivity() {
 
     override fun onPause() {
         DupScanner.observers.remove(observer)
+        adManager.pause()
         super.onPause()
     }
 
