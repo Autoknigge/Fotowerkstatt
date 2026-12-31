@@ -1,0 +1,64 @@
+name: Store-Eintrag aktualisieren
+
+# Setzt Titel, Kurz- und Langbeschreibung (aus store/beschreibung-de.md), das Symbol (store/icon-512.png)
+# und, falls vorhanden, die Telefon-Screenshots (store/screenshots/*.png) im Play-Store-Eintrag (de-DE). Nur von Hand gestartet.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  eintrag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Eintrag aktualisieren
+        env:
+          SA_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          pip install -q google-auth requests
+          python3 - <<'PY'
+          import os, re, json, glob, requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+          creds = service_account.Credentials.from_service_account_info(json.loads(os.environ["SA_JSON"]), scopes=["https://www.googleapis.com/auth/androidpublisher"])
+          creds.refresh(Request())
+          H = {"Authorization": "Bearer " + creds.token}
+          api = "https://androidpublisher.googleapis.com"
+          path = "/androidpublisher/v3/applications/de.autoknigge.fotowerkstatt"
+
+          def step(name, r):
+              ok = r.status_code < 300
+              print(name, r.status_code, "ok" if ok else "FEHLER")
+              if not ok:
+                  try:
+                      print("  Grund:", r.json().get("error", {}).get("status"))
+                  except Exception:
+                      pass
+                  raise SystemExit(1)
+
+          md = open("store/beschreibung-de.md", encoding="utf-8").read()
+          parts = dict((m.group(1).split(" (")[0].strip(), m.group(2).strip()) for m in re.finditer(r"^## (.+?)\n(.*?)(?=^## |\Z)", md, re.S | re.M))
+          title = parts["App-Name"]
+          short = parts["Kurzbeschreibung"]
+          full = parts["Ausführliche Beschreibung"]
+
+          r = requests.post(api + path + "/edits", headers=H, json={}); step("edit anlegen", r)
+          edit = r.json()["id"]
+          base = f"{path}/edits/{edit}/listings/de-DE"
+          r = requests.put(api + base, headers=H, json={"language": "de-DE", "title": title, "shortDescription": short, "fullDescription": full}); step("texte", r)
+
+          def replace_images(kind, files, ctype):
+              d = requests.delete(f"{api}{base}/{kind}", headers=H); print("löschen", kind, d.status_code)
+              for f in files:
+                  with open(f, "rb") as fh:
+                      u = requests.post(f"{api}/upload{base}/{kind}?uploadType=media", headers={**H, "Content-Type": ctype}, data=fh.read())
+                  step("hochladen " + os.path.basename(f), u)
+
+          replace_images("icon", ["store/icon-512.png"], "image/png")
+          shots = sorted(glob.glob("store/screenshots/*.png"))
+          if shots:
+              replace_images("phoneScreenshots", shots, "image/png")
+          r = requests.post(api + path + f"/edits/{edit}:commit", headers=H); step("speichern", r)
+          PY
