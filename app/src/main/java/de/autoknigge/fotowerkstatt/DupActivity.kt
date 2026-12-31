@@ -3,6 +3,7 @@ package de.autoknigge.fotowerkstatt
 import android.app.Dialog
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -14,13 +15,14 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
+import android.widget.CheckBox
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.RequiresApi
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import java.util.concurrent.Executors
@@ -78,9 +80,7 @@ class DupActivity : AppCompatActivity() {
         box.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         button = tileButton("", R.drawable.bg_tile_rot).apply {
             visibility = View.GONE
-            setOnClickListener {
-                trash.move(groups.flatMap { it.items }.filter { it.key in marked }.map { it.uri })
-            }
+            setOnClickListener { overview() }
         }
         box.addView(button, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         stopButton = tileButton("", R.drawable.bg_tile_gruen).apply { visibility = View.GONE }
@@ -115,7 +115,7 @@ class DupActivity : AppCompatActivity() {
         status.text = DupScanner.error ?: when {
             searching -> "${DupScanner.progress}\n${DupScanner.found} Duplikate gefunden\nDu kannst zurückgehen, die Suche läuft weiter."
             DupScanner.groups.isEmpty() -> "Keine Duplikate gefunden." + partialText()
-            else -> "${DupScanner.groups.size} Gruppen · Antippen: behalten/Korb · lange drücken: groß ansehen" + partialText()
+            else -> "${DupScanner.groups.size} Gruppen · Bild antippen: groß · Ordnername: Vorgabe" + partialText()
         }
         (adArea.parent as View).visibility = if (searching) View.VISIBLE else View.GONE
         list.visibility = if (searching) View.GONE else View.VISIBLE
@@ -133,41 +133,129 @@ class DupActivity : AppCompatActivity() {
 
     private fun updateButton() {
         button.visibility = if (marked.isEmpty() || (DupScanner.running && !DupScanner.done)) View.GONE else View.VISIBLE
-        button.text = "${marked.size} Dateien in den Papierkorb"
+        button.text = "Übersicht: ${files(marked.size)} entfernen …"
     }
 
+    private fun files(n: Int) = if (n == 1) "1 Datei" else "$n Dateien"
+
+    /** Ein Treffer: die Dateien untereinander, je Zeile Bild, Ordner, Datum, Größe und Wahl. */
     private fun groupView(position: Int): View {
         val group = groups[position]
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, dp(10)) }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(10), 0, dp(10)) }
         box.addView(label("${group.items.size} ${if (group.exact) "gleiche" else "ähnliche"}${if (group.items[0].video) " Videos" else ""}", 14f))
-        val row = LinearLayout(this)
         group.items.forEach { m ->
-            val cell = FrameLayout(this)
+            val row = LinearLayout(this).apply {
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                background = GradientDrawable().apply { setColor(0xFF101E16.toInt()); cornerRadius = dp(10).toFloat() }
+            }
             val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; tag = m.key }
-            val tag = TextView(this).apply { gravity = Gravity.CENTER; textSize = 13f; setTextColor(Color.WHITE) }
+            row.addView(img, LinearLayout.LayoutParams(dp(96), dp(96)))
+            val text = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, 0, 0) }
+            val rule = when (m.dir) { in DupScanner.keepDirs -> "★ "; in DupScanner.dropDirs -> "▽ "; else -> "" }
+            text.addView(label("$rule${m.folder}  ▾", 17f).apply {
+                setPadding(0, 0, 0, dp(2))
+                setOnClickListener { folderMenu(m) }
+            })
+            val date = android.text.format.DateFormat.getDateFormat(this).format(java.util.Date(m.date))
+            text.addView(label((if (m.video) "▶ " else "") + date + " · " +
+                android.text.format.Formatter.formatShortFileSize(this, m.size), 13f))
+            val choice = TextView(this).apply {
+                gravity = Gravity.CENTER; textSize = 14f; setTextColor(Color.WHITE)
+                setPadding(dp(14), dp(6), dp(14), dp(6))
+            }
             fun paint() {
                 val off = m.key in marked
-                tag.text = (if (m.video) "▶ " else "") + if (off) "Korb" else "behalten"
-                tag.setBackgroundColor(if (off) 0xFF962D23.toInt() else 0xFF20643C.toInt())
+                choice.text = if (off) "Korb" else "behalten"
+                choice.background = GradientDrawable().apply {
+                    setColor(if (off) 0xFF962D23.toInt() else 0xFF20643C.toInt()); cornerRadius = dp(8).toFloat()
+                }
             }
             paint()
-            cell.addView(img, FrameLayout.LayoutParams(-1, -1))
-            cell.addView(tag, FrameLayout.LayoutParams(-1, dp(28), Gravity.BOTTOM))
-            cell.setOnClickListener {
+            choice.setOnClickListener {
                 if (!marked.remove(m.key)) marked.add(m.key)
                 paint()
                 updateButton()
             }
-            cell.setOnLongClickListener { big(m); true }
-            row.addView(cell, LinearLayout.LayoutParams(dp(112), dp(160)).apply { marginEnd = dp(6) })
+            text.addView(choice, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
+            row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
+            img.setOnClickListener { big(m) }
+            box.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
             val cached = thumbs.get(m.key)
             if (cached != null) img.setImageBitmap(cached) else pool.execute {
-                val b = try { contentResolver.loadThumbnail(m.uri, Size(dp(160), dp(200)), null) } catch (e: Throwable) { null }
+                val b = try { contentResolver.loadThumbnail(m.uri, Size(dp(96), dp(96)), null) } catch (e: Throwable) { null }
                 if (b != null) main.post { thumbs.put(m.key, b); img.setImageBitmap(b) }
             }
         }
-        box.addView(HorizontalScrollView(this).apply { addView(row) })
         return box
+    }
+
+    private fun folderMenu(m: Media) {
+        val options = arrayOf(
+            "Alle Duplikate aus „${m.folder}“ entfernen",
+            "Diesen Ordner immer behalten",
+            "Keine Vorgabe"
+        )
+        val current = when (m.dir) { in DupScanner.dropDirs -> 0; in DupScanner.keepDirs -> 1; else -> 2 }
+        AlertDialog.Builder(this).setTitle(m.dir.trimEnd('/'))
+            .setSingleChoiceItems(options, current) { dialog, i ->
+                dialog.dismiss()
+                DupScanner.setRule(this, m.dir, when (i) { 0 -> -1; 1 -> 1; else -> 0 })
+                adapter.notifyDataSetChanged()
+                updateButton()
+            }
+            .setNegativeButton("Abbrechen", null).show()
+    }
+
+    /** Vor dem Löschen: je Ordner die Anzahl, mit Haken zum Herausnehmen. */
+    private fun overview() {
+        val all = DupScanner.groups.flatMap { it.items }
+        val byDir = all.groupBy { it.dir }.values.sortedByDescending { l -> l.count { it.key in marked } }
+        val names = byDir.groupingBy { it[0].folder }.eachCount()
+        val off = HashSet<String>() // abgewählte Ordner
+        fun chosen() = all.filter { it.key in marked && it.dir !in off }
+
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(8)) }
+        fun line(text: String) = TextView(this).apply { this.text = text; textSize = 14f; setPadding(0, dp(6), 0, dp(6)) }
+        box.addView(line("Haken weg = Ordner bleibt unberührt."))
+        val lost = DupScanner.groups.count { g -> g.items.all { it.key in marked } }
+        if (lost > 0) box.addView(line("Achtung: Bei $lost Treffern sind alle Kopien markiert, davon bliebe nichts.").apply {
+            setTextColor(0xFFD32F2F.toInt())
+        })
+        var update = {}
+        byDir.forEach { list ->
+            val m = list[0]
+            val name = if ((names[m.folder] ?: 0) > 1) m.dir.trimEnd('/') else m.folder
+            val n = list.count { it.key in marked }
+            if (n == 0) {
+                box.addView(line(name + if (m.dir in DupScanner.keepDirs) " ★ · immer behalten" else " · ${list.size} bleiben"))
+            } else {
+                box.addView(CheckBox(this).apply {
+                    text = "$name · $n entfernen"
+                    textSize = 16f
+                    isChecked = true
+                    setOnCheckedChangeListener { _, on ->
+                        if (on) off.remove(m.dir) else off.add(m.dir)
+                        update()
+                    }
+                })
+            }
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Übersicht")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Entfernen") { _, _ ->
+                val uris = chosen().map { it.uri }
+                if (uris.isNotEmpty()) trash.move(uris)
+            }
+            .setNegativeButton("Abbrechen", null)
+            .show()
+        update = {
+            val n = chosen().size
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
+                text = "${files(n)} in den Papierkorb"
+                isEnabled = n > 0
+            }
+        }
+        update()
     }
 
     private fun big(m: Media) {

@@ -52,6 +52,39 @@ object DupScanner {
         private set
     val observers = LinkedHashSet<() -> Unit>()
 
+    // Ordner-Vorgaben, dauerhaft gespeichert
+    val keepDirs = HashSet<String>() // immer behalten
+    val dropDirs = HashSet<String>() // Duplikate hier entfernen
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("aufraeumen", Context.MODE_PRIVATE)
+
+    private fun loadRules(ctx: Context) {
+        keepDirs.clear(); keepDirs.addAll(prefs(ctx).getStringSet("vorrang", emptySet()) ?: emptySet())
+        dropDirs.clear(); dropDirs.addAll(prefs(ctx).getStringSet("nachrang", emptySet()) ?: emptySet())
+    }
+
+    /** rule: 1 = immer behalten, -1 = Duplikate entfernen, 0 = keine Vorgabe */
+    fun setRule(ctx: Context, dir: String, rule: Int) {
+        keepDirs.remove(dir); dropDirs.remove(dir)
+        if (rule > 0) keepDirs.add(dir)
+        if (rule < 0) dropDirs.add(dir)
+        prefs(ctx).edit().putStringSet("vorrang", HashSet(keepDirs)).putStringSet("nachrang", HashSet(dropDirs)).apply()
+        groups.filter { g -> g.items.any { it.dir == dir } }.forEach { apply(it) }
+        publish()
+    }
+
+    /** Vorschlag je Treffer (Liste: bestes Bild zuerst). Mindestens eine Datei bleibt immer. */
+    private fun apply(g: Group) {
+        g.items.forEach { marked.remove(it.key) }
+        val kept = g.items.filter { it.dir in keepDirs }
+        if (kept.isNotEmpty()) {
+            g.items.filter { it.dir !in keepDirs }.forEach { marked.add(it.key) }
+        } else {
+            val stays = g.items.firstOrNull { it.dir !in dropDirs } ?: g.items.first()
+            g.items.filter { it.key != stays.key }.forEach { marked.add(it.key) }
+        }
+    }
+
     private fun publish() = observers.toList().forEach { it() }
 
     private fun id(m: Media) = "${m.key}:${m.size}"
@@ -70,6 +103,7 @@ object DupScanner {
     fun start(context: Context, resume: Boolean = false) {
         if (running) return
         val ctx = context.applicationContext
+        loadRules(ctx)
         running = true
         cancel = false
         error = null
@@ -105,9 +139,11 @@ object DupScanner {
 
     private fun show(result: List<Group>) {
         groups = result
+        // Bereits gesehene Treffer behalten die Auswahl des Nutzers
         result.forEach { g ->
-            g.items.forEachIndexed { i, m -> if (seen.add(m.key) && i > 0) marked.add(m.key) }
-            if (g.items.all { it.key in marked }) marked.remove(g.items[0].key)
+            var fresh = false
+            g.items.forEach { if (seen.add(it.key)) fresh = true }
+            if (fresh) apply(g)
         }
         marked.retainAll(result.flatMapTo(HashSet()) { g -> g.items.map { it.key } })
     }

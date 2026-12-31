@@ -9,8 +9,10 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 
-class Media(val uri: Uri, val video: Boolean, val date: Long, val size: Long, val width: Int, val height: Int, val folder: String = "", val duration: Long = 0) {
+class Media(val uri: Uri, val video: Boolean, val date: Long, val size: Long, val width: Int, val height: Int, val folder: String = "", val duration: Long = 0, val path: String = "") {
     val key: String get() = uri.toString()
+    /** Eindeutiger Ordner (gleiche Namen an verschiedenen Orten bleiben getrennt). */
+    val dir: String get() = path.ifEmpty { folder }
 }
 
 /** Zugriff auf alle Fotos und Videos des Geräts (für „Aufräumen“). */
@@ -48,8 +50,9 @@ object MediaLib {
             MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.DATE_TAKEN,
             MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT,
             MediaStore.MediaColumns.BUCKET_DISPLAY_NAME
-        ) + if (video) arrayOf(MediaStore.Video.VideoColumns.DURATION) else emptyArray()
-        ctx.contentResolver.query(base, cols, null, null, null)?.use { c ->
+        ) + if (video) arrayOf(MediaStore.Video.VideoColumns.DURATION) else emptyArray<String>()
+        val all = if (Build.VERSION.SDK_INT >= 29) cols + MediaStore.MediaColumns.RELATIVE_PATH else cols
+        ctx.contentResolver.query(base, all, null, null, null)?.use { c ->
             while (c.moveToNext()) {
                 val taken = c.getLong(2)
                 out.add(
@@ -57,7 +60,8 @@ object MediaLib {
                         ContentUris.withAppendedId(base, c.getLong(0)), video,
                         if (taken > 0) taken else c.getLong(1) * 1000,
                         c.getLong(3), c.getInt(4), c.getInt(5), c.getString(6) ?: "Ohne Ordner",
-                        if (video) c.getLong(7) else 0L
+                        if (video) c.getLong(7) else 0L,
+                        if (Build.VERSION.SDK_INT >= 29) c.getString(all.size - 1) ?: "" else ""
                     )
                 )
             }
