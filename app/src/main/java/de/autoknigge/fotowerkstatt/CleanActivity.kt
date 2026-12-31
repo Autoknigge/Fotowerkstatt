@@ -5,7 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -15,6 +15,7 @@ import androidx.core.view.WindowCompat
 /** Auswahl beim Aufräumen: Durchwischen oder Duplikate. */
 class CleanActivity : AppCompatActivity() {
     private var target: Class<*>? = null
+    private lateinit var adManager: AdManager
 
     private val ask = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (MediaLib.hasAccess(this)) open() else denied()
@@ -31,7 +32,11 @@ class CleanActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
-        root.addView(box, ViewGroup.LayoutParams(-1, -1))
+        root.addView(box, LinearLayout.LayoutParams(-1, 0, 1f))
+        // Platz für das Banner fest reserviert, damit nichts springt
+        val adBox = FrameLayout(this).apply { minimumHeight = dp(60) }
+        root.addView(adBox, LinearLayout.LayoutParams(-1, -2))
+        adManager = AdManager(this, adBox, null)
         fun add(v: android.view.View) =
             box.addView(v, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         add(label("Aufräumen", 24f))
@@ -42,6 +47,22 @@ class CleanActivity : AppCompatActivity() {
         add(label("Gelöscht wird nichts sofort: Markierte Dateien kommen nach deiner Bestätigung in den Papierkorb des Handys.", 14f))
         setContentView(root)
         Ui.insets(root)
+        adManager.start()
+    }
+
+    override fun onPause() {
+        adManager.pause()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        adManager.resume()
+    }
+
+    override fun onDestroy() {
+        adManager.destroy()
+        super.onDestroy()
     }
 
     private fun go(c: Class<*>) {
