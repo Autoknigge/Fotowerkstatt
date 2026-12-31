@@ -1,0 +1,35 @@
+name: Play-Zugang prüfen
+
+# Prüft nur lesend, ob das Dienstkonto die App und die Spuren in der Play Console sieht. Ändert nichts.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Prüfen
+        env:
+          SA_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          pip install -q google-auth requests
+          python3 - <<'PY'
+          import os, json, requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+          creds = service_account.Credentials.from_service_account_info(json.loads(os.environ["SA_JSON"]), scopes=["https://www.googleapis.com/auth/androidpublisher"])
+          creds.refresh(Request())
+          H = {"Authorization": "Bearer " + creds.token}
+          api = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/de.autoknigge.fotowerkstatt"
+          r = requests.post(api + "/edits", headers=H, json={})
+          print("edit anlegen", r.status_code, r.text[:600])
+          if r.ok:
+              e = r.json()["id"]
+              for what in ("tracks", "details"):
+                  x = requests.get(f"{api}/edits/{e}/{what}", headers=H)
+                  print(what, x.status_code, x.text[:1500])
+              requests.delete(f"{api}/edits/{e}", headers=H)
+          PY
