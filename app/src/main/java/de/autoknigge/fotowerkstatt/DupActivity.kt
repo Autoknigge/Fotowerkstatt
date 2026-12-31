@@ -18,6 +18,7 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
@@ -40,6 +41,9 @@ class DupActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var list: ListView
     private lateinit var button: TextView
+    private lateinit var stopButton: TextView
+    private lateinit var adArea: LinearLayout
+    private lateinit var adManager: AdManager
     private lateinit var trash: Trash
 
     private val adapter = object : BaseAdapter() {
@@ -64,6 +68,12 @@ class DupActivity : AppCompatActivity() {
         box.addView(label("‹  Duplikate", 20f).apply { setOnClickListener { finish() } })
         status = label("Suche …", 14f)
         box.addView(status)
+        // Freie Fläche während der Suche: native Anzeige, mit Abstand zur Taste unten
+        adArea = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val nativeBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        adArea.addView(nativeBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(24) })
+        box.addView(ScrollView(this).apply { addView(adArea) },
+            LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(24) })
         list = ListView(this).apply { divider = null; adapter = this@DupActivity.adapter }
         box.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         button = tileButton("", R.drawable.bg_tile_rot).apply {
@@ -73,9 +83,13 @@ class DupActivity : AppCompatActivity() {
             }
         }
         box.addView(button, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        stopButton = tileButton("", R.drawable.bg_tile_gruen).apply { visibility = View.GONE }
+        box.addView(stopButton, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         root.addView(box, LinearLayout.LayoutParams(-1, -1))
         setContentView(root)
         Ui.insets(root)
+        adManager = AdManager(this, FrameLayout(this), null) // hier nur die native Anzeige
+        if (!DupScanner.done) adManager.loadNative(nativeBox, 0xFFF4DE9C.toInt(), 0xFFF4DE9C.toInt(), 0xFF1C3226.toInt())
     }
 
     override fun onResume() {
@@ -91,12 +105,17 @@ class DupActivity : AppCompatActivity() {
     }
 
     private fun refresh() {
+        val searching = DupScanner.running && !DupScanner.done
         status.text = DupScanner.error ?: when {
-            DupScanner.running && !DupScanner.done -> DupScanner.progress + "\nDu kannst zurückgehen, die Suche läuft weiter."
-            groups.isEmpty() && DupScanner.groups.isEmpty() -> "Keine Duplikate gefunden."
-            else -> "${DupScanner.groups.size} Gruppen · Antippen: behalten/Korb · lange drücken: groß ansehen" +
-                if (DupScanner.running) "\n${DupScanner.progress}" else ""
+            searching -> "${DupScanner.progress}\n${DupScanner.found} Duplikate gefunden\nDu kannst zurückgehen, die Suche läuft weiter."
+            DupScanner.groups.isEmpty() -> "Keine Duplikate gefunden." + partialText()
+            else -> "${DupScanner.groups.size} Gruppen · Antippen: behalten/Korb · lange drücken: groß ansehen" + partialText()
         }
+        (adArea.parent as View).visibility = if (searching) View.VISIBLE else View.GONE
+        list.visibility = if (searching) View.GONE else View.VISIBLE
+        stopButton.visibility = if (searching || DupScanner.partial) View.VISIBLE else View.GONE
+        stopButton.text = if (searching) "Beenden und Ergebnis ansehen" else "Weitersuchen"
+        stopButton.setOnClickListener { if (searching) DupScanner.stop() else DupScanner.start(this, true) }
         if (groups !== DupScanner.groups) {
             groups = DupScanner.groups
             adapter.notifyDataSetChanged()
@@ -104,8 +123,10 @@ class DupActivity : AppCompatActivity() {
         updateButton()
     }
 
+    private fun partialText() = if (DupScanner.partial) "\nSuche vorzeitig beendet." else ""
+
     private fun updateButton() {
-        button.visibility = if (marked.isEmpty()) View.GONE else View.VISIBLE
+        button.visibility = if (marked.isEmpty() || (DupScanner.running && !DupScanner.done)) View.GONE else View.VISIBLE
         button.text = "${marked.size} Dateien in den Papierkorb"
     }
 
@@ -161,6 +182,7 @@ class DupActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        adManager.destroy()
         pool.shutdownNow()
         super.onDestroy()
     }

@@ -30,6 +30,12 @@ object DupScanner {
     private val cache = ConcurrentHashMap<String, Print>()
     private val sums = ConcurrentHashMap<String, String>()
     private var scanned: Set<String> = emptySet()
+    @Volatile private var cancel = false
+    private val sharp = ConcurrentHashMap<String, Double>()
+    var found = 0 // bisher gefundene Duplikate
+        private set
+    var partial = false // Suche wurde vorzeitig beendet
+        private set
     private val seen = HashSet<String>()
 
     // Nur im Haupt-Thread lesen und ändern
@@ -50,25 +56,42 @@ object DupScanner {
 
     private fun id(m: Media) = "${m.key}:${m.size}"
 
-    /** Sucht neu, wenn es neue Dateien gibt; sonst werden nur gelöschte aussortiert. */
-    fun start(context: Context) {
+    /** Beendet die Suche; das bisher Gefundene bleibt. */
+    fun stop() {
+        cancel = true
+        progress = "Wird beendet …"
+        publish()
+    }
+
+    /**
+     * Sucht neu, wenn es neue Dateien gibt; sonst werden nur gelöschte aussortiert.
+     * Nach „Beenden“ wird erst mit [resume] weitergesucht.
+     */
+    fun start(context: Context, resume: Boolean = false) {
         if (running) return
         val ctx = context.applicationContext
         running = true
+        cancel = false
         error = null
-        if (!done) progress = "Suche …"
+        if (resume) { done = false; partial = false }
+        if (!done) { found = 0; progress = "Suche …" }
         publish()
         worker.execute {
             try {
                 val all = MediaLib.load(ctx, true)
                 val keys = all.mapTo(HashSet()) { it.key }
-                if (done && scanned.containsAll(keys)) {
-                    main.post { remove(scanned - keys); running = false; publish() }
+                if (done && (partial || scanned.containsAll(keys))) {
+                    main.post {
+                        remove(groups.flatMap { g -> g.items.map { it.key } }.filter { it !in keys }.toSet())
+                        running = false
+                        publish()
+                    }
                 } else {
-                    val result = search(ctx, all)
+                    val (result, stopped) = search(ctx, all)
                     main.post {
                         scanned = keys
                         show(result)
+                        partial = stopped
                         done = true
                         running = false
                         publish()
@@ -95,16 +118,36 @@ object DupScanner {
         marked.retainAll(groups.flatMapTo(HashSet()) { g -> g.items.map { it.key } })
     }
 
-    private fun search(ctx: Context, all: List<Media>): List<Group> {
+    private fun search(ctx: Context, all: List<Media>): Pair<List<Group>, Boolean> {
         val prints = ArrayList<Print>(all.size)
         var done = 0
+        var counted = 0L
         for (chunk in all.chunked(40)) {
+            if (cancel) break
             pool.invokeAll(chunk.map { m -> Callable { cache[id(m)] ?: print(ctx, m)?.also { cache[id(m)] = it } } })
                 .forEach { f -> f.get()?.let { prints.add(it) } }
             done += chunk.size
             val text = "Vergleiche $done von ${all.size} …"
-            main.post { progress = text; publish() }
+            // Zwischenstand höchstens alle 3 Sekunden neu zählen
+            val now = System.currentTimeMillis()
+            val count = if (now - counted > 3000) {
+                counted = now
+                cluster(ctx, prints).first.sumOf { it.size - 1 }
+            } else null
+            main.post {
+                if (count != null) found = count
+                if (!cancel) progress = text
+                publish()
+            }
         }
+        val stopped = cancel && done < all.size
+        val (clusters, checksum) = cluster(ctx, prints)
+        val total = clusters.sumOf { it.size - 1 }
+        main.post { found = total }
+        return build(ctx, prints, clusters, checksum) to stopped
+    }
+
+    private fun cluster(ctx: Context, prints: List<Print>): Pair<List<List<Int>>, Map<Int, String>> {
 
         val parent = IntArray(prints.size) { it }
         fun find(i: Int): Int {
@@ -150,17 +193,18 @@ object DupScanner {
             }
         }
 
-        val result = prints.indices.groupBy { find(it) }.values.filter { it.size > 1 }.map { g ->
+        return prints.indices.groupBy { find(it) }.values.filter { it.size > 1 } to checksum
+    }
+
+    private fun build(ctx: Context, prints: List<Print>, clusters: List<List<Int>>, checksum: Map<Int, String>): List<Group> =
+        clusters.map { g ->
             val exact = g.all { it in checksum } && g.map { checksum[it] }.toSet().size == 1
-            val scored = g.map { prints[it].media to if (exact || prints[it].media.video) 0.0 else sharpness(ctx, prints[it].media) }
+            val scored = g.map { prints[it].media to if (exact || prints[it].media.video) 0.0 else (sharp[id(prints[it].media)] ?: sharpness(ctx, prints[it].media).also { v -> sharp[id(prints[it].media)] = v }) }
             val sharpest = max(1.0, scored.maxOf { it.second })
             val largest = max(1.0, scored.maxOf { it.first.width.toDouble() * it.first.height })
             val sorted = scored.sortedByDescending { (m, s) -> s / sharpest + m.width.toDouble() * m.height / largest }
             Group(sorted.map { it.first }, exact)
         }.sortedByDescending { it.items.maxOf { m -> m.date } }
-
-        return result
-    }
 
     private fun print(ctx: Context, m: Media): Print? = try {
         val thumb = ctx.contentResolver.loadThumbnail(m.uri, Size(128, 128), null)

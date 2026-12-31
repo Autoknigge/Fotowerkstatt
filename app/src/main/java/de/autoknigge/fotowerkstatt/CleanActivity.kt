@@ -84,8 +84,8 @@ class CleanActivity : AppCompatActivity() {
     @RequiresApi(30)
     private fun showDupState() {
         dupTile.text = when {
-            DupScanner.running && !DupScanner.done -> "Duplikate finden\n${DupScanner.progress}"
-            DupScanner.done -> "Duplikate finden\nfertig · ${DupScanner.groups.size} Gruppen"
+            DupScanner.running && !DupScanner.done -> "Duplikate finden\n${DupScanner.progress} · ${DupScanner.found} gefunden"
+            DupScanner.done -> "Duplikate finden\n${if (DupScanner.partial) "beendet" else "fertig"} · ${DupScanner.groups.size} Gruppen"
             else -> dupText
         }
     }
